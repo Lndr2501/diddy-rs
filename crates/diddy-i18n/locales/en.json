@@ -1273,6 +1273,7 @@
     "You will solve a CAPTCHA in the browser after this.": "You will solve a CAPTCHA in the browser after this.",
     "Please check your email \"{{address}}\" and validate before continuing further.": "Please check your email \"{{address}}\" and validate before continuing further.",
     "Code": "Code",
+    "Message in {{room}}": "Message in {{room}}",
     " (edited)": " (edited)",
     "Copied": "Copied",
     "Not sent: {{text}}": "Not sent: {{text}}",

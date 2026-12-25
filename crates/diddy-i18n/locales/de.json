@@ -2890,6 +2890,7 @@
     "Choose": "Auswählen",
     "Insert": "Einfügen",
     "Message {{name}}": "Nachricht an {{name}}",
+    "Message in {{room}}": "Nachricht in {{room}}",
     "They wait above the message field until you send them.": "Sie warten über dem Nachrichtenfeld, bis du sie sendest.",
     "Poll": "Umfrage",
     "Choose a password.": "Wähle ein Passwort.",
