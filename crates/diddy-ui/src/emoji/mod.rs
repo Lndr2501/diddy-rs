@@ -22,7 +22,7 @@ mod words;
 use words::{Further, Local, LocalMatch};
 
 pub use board::{BoardTab, EmojiBoard, EmojiBoardEvent};
-pub use picker::{CustomEmojiPicked, EmojiPicker, EmojiPickerEvent};
+pub use picker::{CustomEmojiPicked, EmojiPicker, EmojiPickerEvent, PickedEmoji};
 pub use sticker_picker::{StickerPicker, StickerPickerEvent, sticker_board_packs};
 
 /// A search hit. The emoji reference is static data bundled in the `emojis` crate.
