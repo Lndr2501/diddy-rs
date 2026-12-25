@@ -22,6 +22,7 @@ use matrix_sdk_ui::timeline::{
 use tokio::sync::broadcast::error::RecvError;
 use tracing::debug;
 
+use super::pins::RoomPins;
 use super::{Core, CoreEvent, CoreFuture};
 use crate::events::RoomSummary;
 use crate::quotes::Originals;
@@ -175,6 +176,7 @@ struct Entry<T> {
     items: Arc<AtomicUsize>,
     /// The messages quoted in the live timeline that it does not have itself.
     originals: Originals,
+    pins: Arc<RoomPins>,
 }
 
 /// One batch per room. Take the target *before* starting the request so a
@@ -305,6 +307,7 @@ impl<T> Timelines<T> {
                 reads: Arc::default(),
                 items: Arc::default(),
                 originals: Originals::default(),
+                pins: Arc::default(),
             })
             .timeline
             .clone();
@@ -415,6 +418,13 @@ impl<T> Timelines<T> {
         entry.map_or_else(Originals::default, |entry| entry.originals.clone())
     }
 
+    /// What is known of the room's pinned messages.
+    pub(super) fn pins(&self, room_id: &RoomId) -> Arc<RoomPins> {
+        let cache = self.lock();
+        let entry = cache.entries.get(room_id);
+        entry.map_or_else(Arc::default, |entry| entry.pins.clone())
+    }
+
     /// The rooms with a live timeline, and the items of all of them.
     pub(super) fn size(&self) -> (usize, usize) {
         let cache = self.lock();
@@ -446,7 +456,8 @@ impl<T> Timelines<T> {
 
 impl Core {
     /// Starts streaming the room's timeline as [`CoreEvent::Timeline`] (first a
-    /// snapshot, then diffs) and its typing notices as [`CoreEvent::Typing`].
+    /// snapshot, then diffs), its pinned messages as [`CoreEvent::Pins`] and its
+    /// typing notices as [`CoreEvent::Typing`].
     /// If the room was opened at an event, goes back to the live timeline.
     pub fn open_room(&self, room_id: String) -> CoreFuture<()> {
         let core = self.clone();
@@ -848,6 +859,7 @@ impl Core {
                 .with_originals(self.inner.timelines.originals(&room_id)),
         };
         let shown = focused.unwrap_or_else(|| timeline.clone());
+        let pins = self.inner.timelines.pins(&room_id);
         self.inner.timelines.start_tasks(&room_id, seq, || {
             vec![
                 self.watch_threads(room.clone(), timeline),
@@ -858,6 +870,7 @@ impl Core {
                     room.clone(),
                 )),
                 self.spawn(self.clone().forward_senders(room.clone())),
+                self.spawn(self.clone().forward_pins(room.clone(), pins)),
                 self.spawn(self.clone().forward_typing(room_id.clone(), room)),
             ]
         });
