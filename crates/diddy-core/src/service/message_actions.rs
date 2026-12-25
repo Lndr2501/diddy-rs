@@ -164,10 +164,11 @@ impl Core {
         room_id: String,
         thread_root: Option<String>,
         in_reply_to: String,
-        message: Outgoing,
+        mut message: Outgoing,
     ) -> CoreFuture<()> {
         let core = self.clone();
         self.run(async move {
+            core.link_rooms(&mut message.mentions).await;
             let timeline = core
                 .scoped_timeline(&room_id, thread_root.as_deref())
                 .await?;
@@ -185,10 +186,11 @@ impl Core {
         room_id: String,
         thread_root: Option<String>,
         event_id: String,
-        message: Outgoing,
+        mut message: Outgoing,
     ) -> CoreFuture<()> {
         let core = self.clone();
         self.run(async move {
+            core.link_rooms(&mut message.mentions).await;
             let timeline = core
                 .scoped_timeline(&room_id, thread_root.as_deref())
                 .await?;
@@ -456,10 +458,11 @@ impl Core {
         &self,
         room_id: String,
         root_event_id: String,
-        message: Outgoing,
+        mut message: Outgoing,
     ) -> CoreFuture<()> {
         let core = self.clone();
         self.run(async move {
+            core.link_rooms(&mut message.mentions).await;
             let timeline = core.scoped_timeline(&room_id, Some(&root_event_id)).await?;
             if !timeline.is_threaded() {
                 bail!("not a thread timeline");
