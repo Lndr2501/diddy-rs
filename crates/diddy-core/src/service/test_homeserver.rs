@@ -221,6 +221,18 @@ impl Respond for Homeserver {
     }
 }
 
+/// Returns once `done` says so.
+pub(super) async fn until(what: &str, done: impl AsyncFn() -> bool) {
+    let waiting = async {
+        while !done().await {
+            crate::tasks::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    crate::tasks::time::timeout(Duration::from_secs(60), waiting)
+        .await
+        .unwrap_or_else(|_| panic!("did not happen: {what}"));
+}
+
 pub(super) struct Events(pub(super) async_channel::Receiver<CoreEvent>);
 
 impl Events {

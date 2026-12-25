@@ -7,7 +7,7 @@ use matrix_sdk::sync::RoomUpdates;
 use serde_json::{Value, json};
 
 use super::oauth::tests::quit;
-use super::test_homeserver::{ALICE, Events, Homeserver, sign_in};
+use super::test_homeserver::{ALICE, Events, Homeserver, sign_in, until};
 use super::*;
 use crate::stickers::{EMOTE_ROOMS, ROOM_EMOTES};
 
@@ -98,10 +98,11 @@ async fn the_packs_of_a_room_its_spaces_and_the_favourites_show() {
     homeserver.set(ROOM, ROOM_EMOTES, "", ALICE, json!({}));
     homeserver.lock().gap = true;
     homeserver.say(ROOM, "much later");
-    while !homeserver.lock().asked.iter().any(|rooms| rooms == &[ROOM]) {
+    until("a request for the room", async || {
         shown(&core).await;
-        crate::tasks::time::sleep(Duration::from_millis(20)).await;
-    }
+        homeserver.lock().asked.iter().any(|rooms| rooms == &[ROOM])
+    })
+    .await;
     until_shown(&core, &events, &["changed", "second"]).await;
 }
 
@@ -125,9 +126,7 @@ async fn packs_are_remembered_until_the_server_says_otherwise() {
     homeserver.lock().asked.clear();
     let (core, _events) = restart(core).await;
     assert_eq!(shown(&core).await, ["room", "space"]);
-    while homeserver.lock().asked.is_empty() {
-        crate::tasks::time::sleep(Duration::from_millis(20)).await;
-    }
+    until("a request", async || !homeserver.lock().asked.is_empty()).await;
     assert_eq!(shown(&core).await, ["room", "space"]);
 
     // A pack that was removed meanwhile goes away.
@@ -149,7 +148,5 @@ async fn packs_are_remembered_until_the_server_says_otherwise() {
     let space = RoomId::parse(SPACE).unwrap();
     updates.left.insert(space, Default::default());
     core.packs_synced(&client, &updates);
-    while kept().await {
-        crate::tasks::time::sleep(Duration::from_millis(20)).await;
-    }
+    until("the packs are forgotten", async || !kept().await).await;
 }
