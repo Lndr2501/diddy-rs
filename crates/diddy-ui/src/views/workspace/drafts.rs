@@ -344,7 +344,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.mentions.clear();
+        self.clear_mentions();
         self.set_composer_mode(ComposerMode::Send);
         self.composer
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -454,6 +454,7 @@ impl Workspace {
             .and_then(|room_id| self.drafts.get(room_id))
             .cloned()
             .unwrap_or_default();
+        self.clear_mentions();
         self.mentions = draft
             .mentions
             .iter()

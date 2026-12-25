@@ -260,7 +260,7 @@ impl Workspace {
                     edit_outgoing(body, mentions.clone(), markdown),
                 );
                 let mode = ComposerMode::Edit { event_id, original };
-                self.mentions.clear();
+                self.clear_mentions();
                 cx.spawn_in(window, async move |this, cx| {
                     let Err(err) = request.await else {
                         return;

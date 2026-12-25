@@ -231,6 +231,8 @@ pub struct TextInput {
     undo: UndoStack<Snapshot>,
     /// Whether the last typed text was whitespace, to undo word by word.
     typed_whitespace: bool,
+    /// See [`Self::typed`].
+    typed: bool,
     blink: Entity<BlinkCursor>,
     /// Open context menu, at this window position.
     context_menu: Option<Point<Pixels>>,
@@ -395,6 +397,7 @@ impl TextInput {
             pills: Vec::new(),
             undo: UndoStack::new(UNDO_STEPS),
             typed_whitespace: false,
+            typed: false,
             blink,
             context_menu: None,
             pressed: false,
@@ -569,6 +572,13 @@ impl TextInput {
         self.content_version
     }
 
+    /// Whether the last change was made with the keys, letter by letter or by
+    /// deleting. Otherwise the text came in one piece: pasted, picked, or back
+    /// with undo.
+    pub fn typed(&self) -> bool {
+        self.typed
+    }
+
     /// Replaces the text without emitting [`InputEvent::Change`], and forgets
     /// the undo history.
     pub fn set_value(
@@ -708,6 +718,7 @@ impl TextInput {
     }
 
     fn restore(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed = false;
         self.content = snapshot.content;
         self.content_version = self.content_version.wrapping_add(1);
         self.selected_range = snapshot.selected_range;
@@ -731,6 +742,7 @@ impl TextInput {
         if self.read_only || (range.is_empty() && text.is_empty()) {
             return;
         }
+        self.typed = kind != EditKind::Atomic || text.is_empty();
         if kind == EditKind::Typing {
             // Typing over a selection, or the first space after a word,
             // starts a new undo step.
@@ -1723,6 +1735,7 @@ impl EntityInputHandler for TextInput {
             // A whole composition is one undo step.
             self.undo.record(self.snapshot(), EditKind::Atomic);
         }
+        self.typed = true;
         self.splice(range.clone(), new_text);
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());

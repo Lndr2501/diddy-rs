@@ -141,6 +141,9 @@ pub struct Workspace {
     room_permissions: Option<(String, diddy_core::RoomPermissions)>,
     /// People and rooms inserted from the menu into the text being written.
     mentions: Vec<diddy_core::Mention>,
+    /// Those of the text that was emptied out of the composer: they are back
+    /// if it is.
+    mentions_aside: Vec<diddy_core::Mention>,
     /// The profile card of the user whose name was clicked.
     profile_card: Option<Entity<ProfileCard>>,
     /// Text and replies left in each room's composer, kept across restarts.
@@ -326,9 +329,13 @@ impl Workspace {
                 }
                 InputEvent::PressEscape if this.exit_formatting(window, cx) => {}
                 InputEvent::Change => {
-                    if this.composer.read(cx).value().is_empty() {
-                        this.mentions.clear();
-                    }
+                    let input = this.composer.read(cx);
+                    autocomplete::follow_text(
+                        input.value(),
+                        input.typed(),
+                        &mut this.mentions,
+                        &mut this.mentions_aside,
+                    );
                     this.clear_voice_failure(cx);
                     this.on_composer_change(cx);
                     this.update_autocomplete(window, cx);
@@ -501,6 +508,7 @@ impl Workspace {
             custom_emoji_room: None,
             room_permissions: None,
             mentions: Vec::new(),
+            mentions_aside: Vec::new(),
             profile_card: None,
             drafts,
             drafts_generation: 0,
@@ -1288,7 +1296,7 @@ impl Workspace {
         let text = emoji::replace_shortcodes(written.text.trim(), &written.mentions);
         let caption = (!text.is_empty()).then_some(text);
         self.message_ui.mode = ComposerMode::Send;
-        self.mentions.clear();
+        self.clear_mentions();
         self.attachments.update(cx, |attachments, cx| {
             attachments.send(room_id, caption, written, window, cx)
         });
