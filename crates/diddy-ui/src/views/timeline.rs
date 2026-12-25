@@ -630,6 +630,7 @@ impl TimelineView {
                 }
             }
             Again::Older => self.paginate(cx),
+            Again::Newer => self.paginate_forwards(cx),
         }
         cx.notify();
     }
