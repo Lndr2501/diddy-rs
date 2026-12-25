@@ -32,7 +32,7 @@ use super::trust_mark;
 use crate::components::bounce::bounce;
 use crate::components::focus;
 use crate::components::{Avatar, IconButton, InputEvent, Spinner, TextInput, h_flex, icon, v_flex};
-use crate::emoji::{self, EmojiPickerEvent};
+use crate::emoji;
 use crate::icons::Icon;
 use crate::message_menu_model::event_permalink;
 use crate::message_model::{
@@ -86,8 +86,12 @@ pub struct ThreadPanel {
     mode: ComposerMode,
     /// What was typed before Edit took the composer, given back after it.
     draft_before_edit: Option<String>,
-    /// The mentions of the message being edited, kept by the edit.
+    /// The mentions of the message being edited, kept by the edit, and the
+    /// custom emoji picked for it.
     edit_mentions: Vec<diddy_core::Mention>,
+    /// The custom emoji picked for new messages. They are kept while the panel
+    /// is open: only the text says whether one is sent.
+    custom_emoji: Vec<diddy_core::Mention>,
     /// Why the last edit failed, above the composer until the next send.
     error: Option<SharedString>,
     permissions: RoomPermissions,
@@ -240,6 +244,7 @@ impl ThreadPanel {
             mode: ComposerMode::Send,
             draft_before_edit: None,
             edit_mentions: Vec::new(),
+            custom_emoji: Vec::new(),
             error: None,
             permissions,
             senders: RoomSenders::default(),
@@ -539,6 +544,7 @@ impl ThreadPanel {
         let body = emoji::replace_shortcodes(&text);
         let message = Outgoing {
             body: body.clone(),
+            mentions: self.custom_emoji.clone(),
             plain: !markdown,
             ..Outgoing::default()
         };
@@ -584,17 +590,22 @@ impl ThreadPanel {
 
     /// The emoji picker of the composer, at the click that opened it.
     fn open_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let recents = self.core.data_dir().join("emoji-recents.json");
         self.picker = Some(ReactionPicker::open(
             String::new(),
-            recents,
-            window.mouse_position(),
+            &self.core,
+            self.room_id.clone(),
             window,
             cx,
             |this: &mut Self, _, picked, window, cx| {
-                if let EmojiPickerEvent::Picked(emoji) = picked {
+                if let Some(emoji) = picked {
+                    let editing = matches!(this.mode, ComposerMode::Edit { .. });
+                    let text = emoji.write(if editing {
+                        &mut this.edit_mentions
+                    } else {
+                        &mut this.custom_emoji
+                    });
                     this.composer
-                        .update(cx, |input, cx| input.insert(emoji, window, cx));
+                        .update(cx, |input, cx| input.insert(&text, window, cx));
                     this.composer.focus_handle(cx).focus(window, cx);
                 }
                 this.picker = None;
@@ -772,12 +783,18 @@ impl ThreadPanel {
         cx.notify();
     }
 
-    fn toggle_reaction(&self, event_id: String, key: String, cx: &mut Context<Self>) {
+    fn toggle_reaction(
+        &self,
+        event_id: String,
+        (key, shortcode): (String, Option<String>),
+        cx: &mut Context<Self>,
+    ) {
         let request = self.core.toggle_reaction(
             self.room_id.clone(),
             Some(self.root_event_id.clone()),
             event_id,
             key,
+            shortcode,
         );
         Self::detach(cx, request, "toggling the reaction");
     }
@@ -824,18 +841,17 @@ impl ThreadPanel {
             return;
         };
         match action {
-            MessageAction::React(key) => self.toggle_reaction(event_id, key, cx),
+            MessageAction::React(key) => self.toggle_reaction(event_id, (key, None), cx),
             MessageAction::OpenPicker => {
-                let recents = self.core.data_dir().join("emoji-recents.json");
                 self.picker = Some(ReactionPicker::open(
                     event_id,
-                    recents,
-                    window.mouse_position(),
+                    &self.core,
+                    self.room_id.clone(),
                     window,
                     cx,
                     |this: &mut Self, event_id, picked, _, cx| {
-                        if let EmojiPickerEvent::Picked(emoji) = picked {
-                            this.toggle_reaction(event_id.to_owned(), emoji.clone(), cx);
+                        if let Some(emoji) = picked {
+                            this.toggle_reaction(event_id.to_owned(), emoji.reaction(), cx);
                         }
                         this.picker = None;
                         cx.notify();
