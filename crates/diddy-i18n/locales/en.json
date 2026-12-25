@@ -1334,6 +1334,7 @@
       "other": "You have {{count}} new invitation requests."
     },
     "Call": "Call",
+    "Not sent": "Not sent",
     "{{joined}} joined": "{{joined}} joined",
     "{{invited}} invited": "{{invited}} invited",
     "{{left}} left": "{{left}} left",
@@ -1784,7 +1785,6 @@
     "React with :{{code}}:": "React with :{{code}}:",
     "Copy text": "Copy text",
     "Last reply {{time}}": "Last reply {{time}}",
-    "Not sent": "Not sent",
     "Verify": "Verify",
     "Loading…": "Loading…",
     "Thread": "Thread",

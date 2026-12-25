@@ -3,8 +3,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Focusable as _, MouseButton, MouseDownEvent, Window, div, point, px,
-    relative,
+    AnyElement, ClickEvent, Context, Div, Focusable as _, MouseButton, MouseDownEvent, Window, div,
+    point, px, relative,
 };
 
 use super::header::record_bounds;
@@ -17,7 +17,9 @@ use crate::icons::Icon;
 use crate::phone_model::TOUCH_TARGET;
 use crate::theme::{ActiveTheme as _, font_size, fs, radius};
 use crate::timeline_model::{COMPOSER_COLUMN_WIDTH, PHONE_EDGE, columns};
+use crate::unsent_model::Place;
 use crate::views::phone;
+use crate::views::unsent_bar::unsent_bar;
 
 /// Beside the field of a phone.
 const PHONE_MARGIN: f32 = 10.;
@@ -232,6 +234,7 @@ impl Workspace {
                     .px(px(if phone { PHONE_MARGIN } else { 16. }))
                     .children(self.render_autocomplete(cx))
                     .child(self.send_later.bar.clone())
+                    .children(self.render_unsent(cx))
                     .child(card)
                     .children(self.notice.clone().map(|notice| {
                         div()
@@ -258,6 +261,23 @@ impl Workspace {
             .when(phone, |el| {
                 el.pt(px(4.)).pb(px(8.) + phone::insets().bottom)
             })
+    }
+
+    /// The messages of the room that could not be sent, to be put back.
+    fn render_unsent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let room_id = self.composer_room()?.to_owned();
+        let view = cx.weak_entity();
+        unsent_bar(
+            &Place::new(&room_id, None, cx),
+            move |message, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.put_back(&room_id, message, window, cx);
+                    this.composer.focus_handle(cx).focus(window, cx);
+                })
+                .ok();
+            },
+            cx,
+        )
     }
 
     /// The row of a phone: one round field that holds everything, the ways to add something, the
