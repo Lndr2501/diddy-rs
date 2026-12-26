@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::theme::img;
+use diddy_core::chosen_files;
 use diddy_core::{
     AttachmentRequest, AttachmentSource, Mention, SessionState, check_upload_size, format_size,
 };
@@ -87,6 +88,14 @@ pub fn classify_clipboard(entries: &[ClipboardEntry]) -> ClipboardContent {
     } else {
         ClipboardContent::Text
     }
+}
+
+fn unreadable(name: &str, error: &std::io::Error) -> String {
+    diddy_i18n::t!(
+        "Could not read {{name}}: {{error}}",
+        name = name,
+        error = error
+    )
 }
 
 /// `pasted-image.png`, numbered when several are pasted in one go.
@@ -210,12 +219,15 @@ impl Attachments {
 
     /// Opens the system file dialog and stages what the user picks.
     pub fn pick_files(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(diddy_i18n::t!("Attach").into()),
-        });
+        let picked = crate::choose_files(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some(diddy_i18n::t!("Attach").into()),
+            },
+        );
         // A dialog that went away without an answer is one that was closed.
         self.stage_picked(async move { picked.await.unwrap_or(Ok(None)) }, cx);
     }
@@ -273,15 +285,22 @@ impl Attachments {
                     continue;
                 }
             };
-            let want_preview = is_previewable_image(name);
+            let source = match AttachmentSource::chosen(path, name) {
+                Ok(source) => source,
+                Err(err) => {
+                    self.notice = Some(unreadable(name, &err));
+                    continue;
+                }
+            };
+            let preview = is_previewable_image(name).then(|| source.clone());
             let id = self.stage(
                 name.to_owned(),
                 size,
-                AttachmentSource::Path(path.clone()),
-                want_preview.then_some(Preview::Loading),
+                source,
+                preview.is_some().then_some(Preview::Loading),
             );
-            if want_preview && let Some(id) = id {
-                self.load_preview_from_path(id, path.clone(), cx);
+            if let Some((id, source)) = id.zip(preview) {
+                self.load_preview(id, source, cx);
             }
         }
         cx.emit(AttachmentsEvent::Changed);
@@ -314,18 +333,18 @@ impl Attachments {
                     _ => None,
                 });
                 for (index, image) in images.enumerate() {
-                    let bytes = image.bytes.clone();
+                    let source = AttachmentSource::Bytes {
+                        filename: pasted_name(image.format, index),
+                        bytes: image.bytes.clone(),
+                    };
                     let id = self.stage(
                         pasted_name(image.format, index),
-                        bytes.len() as u64,
-                        AttachmentSource::Bytes {
-                            filename: pasted_name(image.format, index),
-                            bytes: bytes.clone(),
-                        },
+                        image.bytes.len() as u64,
+                        source.clone(),
                         Some(Preview::Loading),
                     );
                     if let Some(id) = id {
-                        self.load_preview_from_bytes(id, bytes, cx);
+                        self.load_preview(id, source, cx);
                     }
                 }
                 cx.emit(AttachmentsEvent::Changed);
@@ -370,23 +389,8 @@ impl Attachments {
     }
 
     fn load_preview(&self, id: u64, source: AttachmentSource, cx: &mut Context<Self>) {
-        match source {
-            AttachmentSource::Path(path) => self.load_preview_from_path(id, path, cx),
-            AttachmentSource::Bytes { bytes, .. } => self.load_preview_from_bytes(id, bytes, cx),
-        }
-    }
-
-    fn load_preview_from_path(&self, id: u64, path: PathBuf, cx: &mut Context<Self>) {
         let decoded = cx.background_spawn(async move {
-            let bytes = std::fs::read(path).ok()?;
-            crate::preview_shrink::decode(&bytes, crate::preview_shrink::side())
-        });
-        self.finish_preview(id, decoded, cx);
-    }
-
-    fn load_preview_from_bytes(&self, id: u64, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        let decoded = cx.background_spawn(async move {
-            crate::preview_shrink::decode(&bytes, crate::preview_shrink::side())
+            crate::preview_shrink::decode(&source.read()?, crate::preview_shrink::side())
         });
         self.finish_preview(id, decoded, cx);
     }
@@ -436,13 +440,7 @@ impl Attachments {
     }
 
     fn load_cover(&self, id: u64, source: AttachmentSource, cx: &mut Context<Self>) {
-        let hash = cx.background_spawn(async move {
-            let bytes = match source {
-                AttachmentSource::Path(path) => std::fs::read(path).ok()?,
-                AttachmentSource::Bytes { bytes, .. } => bytes,
-            };
-            diddy_core::image_blurhash(&bytes)
-        });
+        let hash = cx.background_spawn(async move { diddy_core::image_blurhash(&source.read()?) });
         cx.spawn(async move |this, cx| {
             let hash = hash.await;
             this.update(cx, |this, cx| {
@@ -632,17 +630,13 @@ impl Attachments {
 
 /// The size of the file at `path`, or why it cannot be sent.
 fn file_size(name: &str, path: &Path) -> Result<u64, String> {
-    match std::fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => Ok(metadata.len()),
+    match chosen_files::metadata(path) {
+        Ok(metadata) if metadata.is_file => Ok(metadata.len),
         Ok(_) => Err(diddy_i18n::t!(
             "{{name}} is a folder; only files can be sent.",
             name = name
         )),
-        Err(err) => Err(diddy_i18n::t!(
-            "Could not read {{name}}: {{error}}",
-            name = name,
-            error = err
-        )),
+        Err(err) => Err(unreadable(name, &err)),
     }
 }
 
@@ -688,10 +682,7 @@ fn preview(staged: &Staged, theme: &Theme, cx: &mut Context<Attachments>) -> Div
         _ => None,
     };
     let loading = matches!(staged.preview, Some(Preview::Loading));
-    let badge = match &staged.source {
-        AttachmentSource::Path(path) => file_stem_badge(path),
-        AttachmentSource::Bytes { .. } => "IMG".to_owned(),
-    };
+    let badge = file_stem_badge(Path::new(&staged.name));
     let picture = staged.preview.is_some();
     // Over a picture the buttons need a plate to be seen on.
     let plate = || {
