@@ -117,6 +117,9 @@ pub(crate) struct Calls {
     devices: StdMutex<CallDevicePreferences>,
     /// The microphone processing of Settings → Calls.
     voice: StdMutex<VoiceSettings>,
+    /// How loud people play for us, by user ID and whether it is the sound of
+    /// their screen share.
+    volumes: StdMutex<HashMap<(String, bool), f32>>,
     /// The switch "Share system sound" of the share menu.
     share_system_sound: AtomicBool,
     share_smooth: AtomicBool,
@@ -208,10 +211,11 @@ impl Core {
     /// fails with a message fit for the user.
     ///
     /// `audio` is what is muted or deafened from the first moment; if we are
-    /// already in the call it changes nothing.
-    pub fn join_call(&self, room_id: String, audio: CallAudio) -> CoreFuture<()> {
+    /// already in the call it changes nothing. `video` is what a call we start
+    /// is announced as; it does not turn the camera on.
+    pub fn join_call(&self, room_id: String, audio: CallAudio, video: bool) -> CoreFuture<()> {
         let core = self.clone();
-        self.run(async move { core.join_call_inner(room_id, audio).await })
+        self.run(async move { core.join_call_inner(room_id, audio, video).await })
     }
 
     /// Leaves the current call, if any. Also call this when the app quits so
@@ -252,9 +256,32 @@ impl Core {
         self.call_at_once(|call| call.set_deafened(deafened))
     }
 
-    /// Sets how loud `member_id`'s voice (or with `screen_share` their screen
-    /// share) plays for us, 0 to 1 (#88). Local playback only, nothing is
-    /// sent; it lasts until we leave the call.
+    /// Sets how loud people play for us (#88), by user ID and whether it is the
+    /// sound of their screen share, 0 to 1: in the running call and in later
+    /// ones. Local playback only, nothing is sent.
+    pub fn set_call_volumes(&self, volumes: HashMap<(String, bool), f32>) {
+        {
+            let mut stored = self
+                .calls()
+                .volumes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *stored == volumes {
+                return;
+            }
+            stored.clone_from(&volumes);
+        }
+        #[cfg(feature = "livekit")]
+        if let Some(call) = self.calls().current()
+            && let Err(err) = call.set_volumes(volumes)
+        {
+            tracing::debug!("changing how loud people play failed: {err:#}");
+        }
+    }
+
+    /// [`Self::set_call_volumes`] for one device of a person: `member_id`'s
+    /// voice, or with `screen_share` their screen share. It goes before what is
+    /// set for the person, and lasts until we leave the call.
     pub fn set_call_participant_volume(
         &self,
         member_id: String,
@@ -439,6 +466,9 @@ impl Core {
         let restored = client.joined_rooms();
         for room in &restored {
             self.watch_call(room);
+            // A call in the older format is in the store. The server sends it
+            // no second time, so nothing else would show it.
+            self.refresh_room_call(room);
         }
         self.refresh_call_access_batch(restored).await;
         loop {
@@ -1038,7 +1068,7 @@ fn room_call_participants(room: &Room) -> Vec<String> {
 
 #[cfg(feature = "livekit")]
 impl Core {
-    async fn join_call_inner(&self, room_id: String, audio: CallAudio) -> Result<()> {
+    async fn join_call_inner(&self, room_id: String, audio: CallAudio, video: bool) -> Result<()> {
         let _lifecycle = self.calls().lifecycle.lock().await;
         if let Some(current) = self.calls().current() {
             if current.room_id() == room_id {
@@ -1073,6 +1103,10 @@ impl Core {
             .voice
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let volumes = self.calls().volumes.lock();
+        let volumes = volumes
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let direct = is_one_to_one(
             room.is_direct().await.unwrap_or(false),
             room.active_members_count(),
@@ -1115,11 +1149,13 @@ impl Core {
                         legacy_format: plan.legacy_format,
                         direct,
                         announce: plan.announce,
+                        video,
                         input_device: devices.microphone,
                         output_device: devices.speakers,
                         camera_device: devices.camera,
                         audio,
                         voice,
+                        volumes,
                         share_system_sound: self.calls().share_system_sound.load(Ordering::Relaxed),
                         verified_devices_only: self.calls_verified_only(),
                     },
@@ -1267,7 +1303,7 @@ const UNSUPPORTED: CallFailure = CallFailure::Unsupported;
 
 #[cfg(not(feature = "livekit"))]
 impl Core {
-    async fn join_call_inner(&self, _room_id: String, _audio: CallAudio) -> Result<()> {
+    async fn join_call_inner(&self, _room: String, _audio: CallAudio, _video: bool) -> Result<()> {
         warn!("{UNSUPPORTED}");
         bail!(UNSUPPORTED)
     }
