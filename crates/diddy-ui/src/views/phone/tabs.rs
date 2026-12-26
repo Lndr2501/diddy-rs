@@ -91,7 +91,8 @@ impl Tab {
                 .iter()
                 .filter(|room| room.unread_highlights > 0)
                 .count(),
-            Self::You => 0,
+            // The rooms of the other accounts are in none of the tabs.
+            Self::You => state.other_accounts_unread().count() as usize,
         }
     }
 }

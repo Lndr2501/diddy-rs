@@ -203,6 +203,7 @@ impl YouView {
                     Icon::User,
                     0x007aff,
                 )
+                .badge(self.state.read(cx).other_accounts_unread().count() as usize)
                 .on_press(|_, window, cx| {
                     on_root(window, cx, |root, window, cx| {
                         root.open_accounts(window, cx)

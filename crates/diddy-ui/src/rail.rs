@@ -75,6 +75,11 @@ impl Unread {
     pub fn is_empty(&self) -> bool {
         self.notifications == 0 && self.highlights == 0
     }
+
+    /// The number on a badge. A mention can count without a notification.
+    pub fn count(&self) -> u64 {
+        self.notifications.max(self.highlights)
+    }
 }
 
 impl std::iter::Sum for Unread {
@@ -829,6 +834,19 @@ pub fn highlighted_room<'a>(selected: Option<&'a str>, page: Option<&Page>) -> O
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_badge_counts_all_accounts_and_a_mention_without_a_notification() {
+        let unread = |notifications, highlights| Unread {
+            notifications,
+            highlights,
+        };
+        let sum = |accounts: &[Unread]| accounts.iter().copied().sum::<Unread>();
+        assert!(sum(&[]).is_empty());
+        assert_eq!(sum(&[unread(3, 0), unread(2, 1)]), unread(5, 1));
+        assert_eq!(sum(&[unread(3, 0), unread(2, 1)]).count(), 5);
+        assert_eq!(unread(0, 1).count(), 1);
+    }
 
     #[test]
     fn badges_stop_counting_at_99() {
