@@ -11,7 +11,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt as _;
 #[cfg(not(target_family = "wasm"))]
 use matrix_sdk::config::StoreConfig;
-#[cfg(not(target_family = "wasm"))]
 use matrix_sdk::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk::ruma::{
     OwnedUserId, UserId,
@@ -21,7 +20,7 @@ use matrix_sdk::ruma::{
     },
     serde::Raw,
 };
-use matrix_sdk::{Client, HttpError, Room, SessionChange};
+use matrix_sdk::{Client, ClientBuilder, HttpError, Room, SessionChange};
 #[cfg(not(target_family = "wasm"))]
 use matrix_sdk::{SqliteCryptoStore, SqliteEventCacheStore, SqliteMediaStore, SqliteStateStore};
 use matrix_sdk_ui::sync_service::SyncService;
@@ -72,6 +71,10 @@ mod held_media_tests;
 #[cfg(feature = "livekit")]
 mod running_call_tests;
 #[cfg(test)]
+mod store_lock_tests;
+#[cfg(test)]
+mod subscription_tests;
+#[cfg(test)]
 mod test_homeserver;
 #[cfg(test)]
 mod trust_tests;
@@ -81,6 +84,7 @@ pub use devices::{DeviceAccountAction, device_account_url};
 
 mod homeserver;
 mod ignored_users;
+mod keep_presence;
 mod member_moderation;
 mod members;
 pub use members::RoomPerson;
@@ -240,6 +244,10 @@ struct Inner {
     encryption: EncryptionRuntime,
     notifications: Arc<Notifications>,
     registration: Mutex<Option<register::PendingRegistration>>,
+    /// Held while the session is opened from the stores or left for another
+    /// account, so that neither overtakes the other and leaves a second client
+    /// on the same stores.
+    session_change: Mutex<()>,
     /// A browser login waiting for the redirect, see [`Core::oauth_begin`].
     oauth: Mutex<Option<oauth::PendingOAuth>>,
     /// The same for `m.login.sso`, see [`Core::sso_begin`]. Shares the
@@ -410,7 +418,12 @@ pub(super) fn browser_store(
 /// opens them in one task, where one waits for the other, and nothing shows
 /// until the last one is open.
 #[cfg(not(target_family = "wasm"))]
-async fn open_stores(path: &Path, passphrase: &str, on_screen: bool) -> Result<StoreConfig> {
+async fn open_stores(
+    path: &Path,
+    passphrase: &str,
+    on_screen: bool,
+    lock: CrossProcessLockConfig,
+) -> Result<StoreConfig> {
     /// Runs `open` on a thread of its own: the key takes too long for the
     /// threads that serve everything else.
     async fn elsewhere<S: Send + 'static, E: Into<anyhow::Error> + Send + 'static>(
@@ -438,8 +451,6 @@ async fn open_stores(path: &Path, passphrase: &str, on_screen: bool) -> Result<S
         elsewhere(async move { SqliteEventCacheStore::open_with_config(&events).await }),
         elsewhere(async move { SqliteMediaStore::open_with_config(&media).await }),
     )?;
-    // The name the builder uses by default for this lock.
-    let lock = CrossProcessLockConfig::multi_process("main");
     Ok(StoreConfig::new(lock)
         .state_store(state)
         .crypto_store(crypto)
@@ -496,6 +507,7 @@ impl Core {
                 encryption: EncryptionRuntime::default(),
                 notifications: Arc::new(Notifications::new()),
                 registration: Mutex::new(None),
+                session_change: Mutex::new(()),
                 oauth: Mutex::new(None),
                 sso: Mutex::new(None),
                 oauth_attempt: tokio::sync::watch::Sender::new(0),
@@ -657,6 +669,7 @@ impl Core {
     pub fn restore(&self) -> CoreFuture<bool> {
         let core = self.clone();
         self.run(async move {
+            let _session = core.inner.session_change.lock().await;
             let result = core.restore_inner().await;
             match &result {
                 Ok(true) => {}
@@ -815,6 +828,8 @@ impl Core {
     /// room stays.
     pub fn release_memory(&self) {
         self.inner.timelines.drop_idle();
+        let core = self.clone();
+        self.spawn(async move { core.subscribe_only_shown().await });
         self.inner.retention.clear();
         self.inner.role_tags.clear();
         self.inner.bots.drop_unwatched();
@@ -1042,6 +1057,17 @@ impl Core {
         &self.inner.role_tags
     }
 
+    /// Every client starts here, so that each says how its stores are locked
+    /// (`clippy.toml` refuses `Client::builder`).
+    #[allow(clippy::disallowed_methods)]
+    pub(crate) fn client_builder(&self) -> ClientBuilder {
+        Client::builder().cross_process_store_config(self.store_lock())
+    }
+
+    fn store_lock(&self) -> CrossProcessLockConfig {
+        crate::profile_lock::store_lock(self.inner.paths.root_dir())
+    }
+
     pub(crate) async fn client(&self) -> Result<Client> {
         let active = self.inner.active.lock().await;
         Ok(active.as_ref().context("not logged in")?.client.clone())
@@ -1059,13 +1085,14 @@ impl Core {
         self.emit(CoreEvent::Session(SessionState::Restoring));
         info!(?stored, "restoring session");
 
-        let builder = Client::builder().homeserver_url(&stored.homeserver);
+        let builder = self.client_builder().homeserver_url(&stored.homeserver);
         #[cfg(not(target_family = "wasm"))]
         let builder = builder.store_config(
             open_stores(
                 &stored.store_dir,
                 &stored.store_passphrase,
                 self.is_on_screen(),
+                self.store_lock(),
             )
             .await?,
         );
@@ -1106,7 +1133,9 @@ impl Core {
 
         let result: Result<(Client, StoredSession)> = async {
             let homeserver = request.homeserver.trim();
-            let builder = Client::builder().server_name_or_homeserver_url(homeserver);
+            let builder = self
+                .client_builder()
+                .server_name_or_homeserver_url(homeserver);
             #[cfg(target_family = "wasm")]
             let builder = browser_store(builder, &store_dir, &passphrase);
             #[cfg(not(target_family = "wasm"))]
@@ -1334,6 +1363,10 @@ impl Core {
                     core.emit(CoreEvent::Refused { what, reason });
                 })
             }),
+            self.spawn(
+                self.downgrade()
+                    .keep_presence(client.clone(), keep_presence::Keeper::default()),
+            ),
             #[cfg(feature = "livekit")]
             self.spawn(crate::running_calls::find(
                 client.clone(),
@@ -1599,6 +1632,22 @@ impl Core {
         Some(active)
     }
 
+    /// Stops the session but keeps it, for the account to be opened again.
+    /// Whatever still holds the old client can no longer write to its stores,
+    /// which the next one has to itself. `false` when signed out.
+    async fn close_session(&self) -> bool {
+        let Some(active) = self.stop_session().await else {
+            return false;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if let Err(err) = active.client.pause().await {
+            warn!("closing the stores failed: {err}");
+        }
+        #[cfg(target_family = "wasm")]
+        drop(active);
+        true
+    }
+
     /// Tells the server the session is over. On failure it carries on as
     /// before.
     async fn end_server_session(&self) -> Result<()> {
@@ -1855,6 +1904,7 @@ fn forget_rooms(
 mod tests {
     use super::*;
 
+    #[allow(clippy::disallowed_methods)]
     #[tokio::test(flavor = "multi_thread")]
     async fn stores_open_for_the_builder_and_for_us_with_the_same_passphrase() {
         let dir = tempfile::tempdir().unwrap();
@@ -1868,8 +1918,13 @@ mod tests {
             .build()
             .await
             .unwrap();
-        assert!(open_stores(dir.path(), "right", true).await.is_ok());
-        assert!(open_stores(dir.path(), "wrong", true).await.is_err());
+        let lock = CrossProcessLockConfig::SingleProcess;
+        assert!(
+            open_stores(dir.path(), "right", true, lock.clone())
+                .await
+                .is_ok()
+        );
+        assert!(open_stores(dir.path(), "wrong", true, lock).await.is_err());
     }
 
     #[test]
