@@ -3196,7 +3196,23 @@
     "Without notifications you only see what is new when you open Diddy.": "Ohne Mitteilungen siehst du erst, was es Neues gibt, wenn du Diddy öffnest.",
     "Messages and calls reach you while you use other apps or the screen is off. Diddy keeps running for that, which uses more battery. After a restart of the phone, or once you swipe Diddy away, nothing arrives until you open it again.": "Nachrichten und Anrufe erreichen dich, während du andere Apps benutzt oder der Bildschirm aus ist. Dafür läuft Diddy weiter, was mehr Akku verbraucht. Nach einem Neustart des Handys, oder wenn du Diddy wegwischst, kommt nichts mehr an, bis du es wieder öffnest.",
     "The system pauses Diddy soon after you leave it. It then only looks for messages now and then, and calls do not reach you.": "Das System hält Diddy an, kurz nachdem du es verlässt. Es sieht dann nur ab und zu nach neuen Nachrichten, und Anrufe erreichen dich nicht.",
-    "Allow in the Settings": "In den Einstellungen erlauben"
+    "Allow in the Settings": "In den Einstellungen erlauben",
+    "Hidden on your profile. The Layout tab shows it again.": "In deinem Profil ausgeblendet. Im Reiter Layout blendest du es wieder ein.",
+    "With the layout of your card only the big profile shows this.": "Beim Layout deiner Karte zeigt das nur das große Profil.",
+    "Enter what you are doing, or clear the details of the activity.": "Gib ein, was du gerade machst, oder leere die Details der Aktivität.",
+    "Where you live": "Wo du wohnst",
+    "Your school or studies": "Deine Schule oder dein Studium",
+    "Your job": "Dein Beruf",
+    "Gardening, music, films": "Garten, Musik, Filme",
+    "A song, a game, a project": "Ein Lied, ein Spiel, ein Projekt",
+    "The artist, the level, the plan": "Der Künstler, das Level, der Plan",
+    "About you": "Über dich",
+    "Short facts on your card. An empty one is not shown.": "Kurze Angaben auf deiner Karte. Leere werden nicht angezeigt.",
+    "Tags on your card. Put a comma between them.": "Schlagwörter auf deiner Karte. Trenne sie mit Kommas.",
+    "What you are up to. It stays on your card until you change it.": "Was du gerade machst. Es bleibt auf deiner Karte, bis du es änderst.",
+    "Kind": "Art",
+    "What": "Was",
+    "Leave blank to show none.": "Leer lassen, um nichts anzuzeigen."
   },
   "contexts": {
     "button": {
