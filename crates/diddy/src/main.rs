@@ -4,15 +4,13 @@
 
 use anyhow::Result;
 use diddy_core::{AppPaths, Core};
-use diddy_ui::OpenSettings;
-use gpui::{App, KeyBinding, Menu, MenuItem, actions};
+use gpui::App;
 
 mod desktop;
 mod logging;
 mod memory;
+mod menus;
 mod single_instance;
-
-actions!(diddy, [Quit]);
 
 fn main() -> Result<()> {
     // The "Started in" time of the corner indicator counts from here.
@@ -66,7 +64,7 @@ fn main() -> Result<()> {
     app.run(move |cx: &mut App| {
         cx.set_global(audio);
         diddy_ui::init(core, events, settings_file, window_state_file, cx);
-        install_actions(cx);
+        menus::install(cx);
         if let Some((listener, token)) = instance {
             show_on_second_start(listener, token.clone(), cx);
             // GPUI may end the process inside `quit` (macOS), so this does
@@ -102,28 +100,4 @@ fn show_on_second_start(listener: std::net::TcpListener, token: String, cx: &mut
         }
     })
     .detach();
-}
-
-fn install_actions(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
-    cx.bind_keys([
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-q", Quit, None),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-q", Quit, None),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-,", OpenSettings, None),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-,", OpenSettings, None),
-    ]);
-    // Only macOS shows an application menu.
-    cx.set_menus(vec![Menu {
-        name: diddy_i18n::t!("Diddy").into(),
-        items: vec![
-            MenuItem::action(diddy_i18n::t!("Settings…"), OpenSettings),
-            MenuItem::separator(),
-            MenuItem::action(diddy_i18n::t!("Quit Diddy"), Quit),
-        ],
-        disabled: false,
-    }]);
 }
