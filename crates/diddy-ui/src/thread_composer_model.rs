@@ -24,6 +24,14 @@ impl ThreadComposer {
         matches!(self.mode, ComposerMode::Edit { .. })
     }
 
+    /// The message the next one answers.
+    pub fn answered(&self) -> Option<String> {
+        match &self.mode {
+            ComposerMode::Reply { event_id, .. } => Some(event_id.clone()),
+            _ => None,
+        }
+    }
+
     /// What the edit keeps of the message; nothing outside of an edit.
     pub fn edit_mentions(&self) -> &[Mention] {
         &self.edit_mentions

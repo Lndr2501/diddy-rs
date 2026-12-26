@@ -2,7 +2,7 @@
 //! room or pasted from the clipboard. They sit in a bar above the composer
 //! until the user sends them (Enter), so a stray paste does not upload at once.
 //! The text in the composer becomes the caption of the first file.
-//! Each room keeps its own, see [`RoomFiles`].
+//! Each room keeps its own, see [`RoomFiles`]; an open thread has its own too.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -130,6 +130,8 @@ pub struct Attachments {
     max_upload: Option<Option<u64>>,
     /// The room the files are meant for.
     room: Option<String>,
+    /// The first message of the thread they are meant for.
+    thread: Option<String>,
     /// The files of the other rooms, for when they are open again.
     others: RoomFiles<Staged>,
     /// The file cards are shown (the board's header toggles them).
@@ -137,8 +139,10 @@ pub struct Attachments {
 }
 
 impl Attachments {
+    /// For the open room, whichever that is.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let state = AppState::global(cx);
+        let room = state.read(cx).selected_room.clone();
         cx.observe(&state, |this, state, cx| {
             let selected = state.read(cx).selected_room.clone();
             if selected != this.room {
@@ -149,6 +153,15 @@ impl Attachments {
             }
         })
         .detach();
+        Self::waiting_for(room, None, cx)
+    }
+
+    /// For one thread. They are gone when it is closed.
+    pub fn in_thread(room: String, root: String, cx: &mut Context<Self>) -> Self {
+        Self::waiting_for(Some(room), Some(root), cx)
+    }
+
+    fn waiting_for(room: Option<String>, thread: Option<String>, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
             for staged in this.staged.drain(..) {
                 if let Some(Preview::Ready(image)) = staged.preview {
@@ -158,9 +171,10 @@ impl Attachments {
         })
         .detach();
         Self {
-            room: state.read(cx).selected_room.clone(),
+            room,
+            thread,
             others: RoomFiles::default(),
-            state,
+            state: AppState::global(cx),
             staged: Vec::new(),
             next_id: 0,
             notice: None,
@@ -510,7 +524,7 @@ impl Attachments {
         cx.emit(AttachmentsEvent::Sent);
         cx.emit(AttachmentsEvent::Changed);
         cx.notify();
-        let failed = core.send_attachments(room_id, requests);
+        let failed = core.send_attachments(room_id, self.thread.clone(), requests);
         cx.spawn(async move |this, cx| {
             while let Ok((index, err)) = failed.recv().await {
                 let name = &names[index];

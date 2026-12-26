@@ -1377,6 +1377,7 @@ impl Workspace {
                 self.notice = None;
                 let request = self.state.read(cx).core().send_voice_message(
                     room_id.clone(),
+                    None,
                     clip.clone(),
                     reply_to,
                 );
