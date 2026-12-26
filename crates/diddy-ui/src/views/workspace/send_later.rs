@@ -220,6 +220,7 @@ impl Workspace {
                 sender_id: sender_id.clone(),
                 sender: sender.clone(),
                 snippet: snippet.clone(),
+                thread_root: None,
             }),
             _ => None,
         };
