@@ -3026,7 +3026,6 @@
     "Kind": "Kind",
     "What": "What",
     "Leave blank to show none.": "Leave blank to show none.",
-    "Details": "Details",
     "Websites and accounts on your card. GitHub, YouTube and others get their icon.": "Websites and accounts on your card. GitHub, YouTube and others get their icon.",
     "Up to {{max}} https addresses. Type in the empty row to add one.": "Up to {{max}} https addresses. Type in the empty row to add one.",
     "At most {{max}} badges can be shown first.": "At most {{max}} badges can be shown first.",
