@@ -81,6 +81,7 @@ pub use devices::{DeviceAccountAction, device_account_url};
 
 mod homeserver;
 mod ignored_users;
+mod keep_presence;
 mod member_moderation;
 mod members;
 pub use members::RoomPerson;
@@ -1334,6 +1335,10 @@ impl Core {
                     core.emit(CoreEvent::Refused { what, reason });
                 })
             }),
+            self.spawn(
+                self.downgrade()
+                    .keep_presence(client.clone(), keep_presence::Keeper::default()),
+            ),
             #[cfg(feature = "livekit")]
             self.spawn(crate::running_calls::find(
                 client.clone(),
