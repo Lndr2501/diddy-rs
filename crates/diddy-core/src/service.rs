@@ -73,6 +73,8 @@ mod running_call_tests;
 #[cfg(test)]
 mod store_lock_tests;
 #[cfg(test)]
+mod subscription_tests;
+#[cfg(test)]
 mod test_homeserver;
 #[cfg(test)]
 mod trust_tests;
@@ -826,6 +828,8 @@ impl Core {
     /// room stays.
     pub fn release_memory(&self) {
         self.inner.timelines.drop_idle();
+        let core = self.clone();
+        self.spawn(async move { core.subscribe_only_shown().await });
         self.inner.retention.clear();
         self.inner.role_tags.clear();
         self.inner.bots.drop_unwatched();
