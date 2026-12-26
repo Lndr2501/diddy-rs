@@ -45,6 +45,9 @@ pub struct GlobalPack {
 
 pub enum PackChange {
     Create,
+    /// Gives it another name. Its key stays, and with it the favourites.
+    Rename(String),
+    Delete,
     Add {
         shortcode: String,
         path: PathBuf,
@@ -104,11 +107,36 @@ fn changed_pack(
             );
             Ok(json!({"pack":{"display_name":key}, "images":{}}))
         }
+        PackChange::Rename(name) => {
+            let name = name.trim();
+            ensure!(
+                !name.is_empty() && name.len() <= 255 && !name.chars().any(char::is_control),
+                diddy_i18n::t!("Choose a pack name of up to 255 bytes.")
+            );
+            ensure!(
+                is_pack(current),
+                diddy_i18n::t!("The pack no longer exists.")
+            );
+            let mut next = current.clone();
+            if !next["pack"].is_object() {
+                next["pack"] = json!({});
+            }
+            next["pack"]["display_name"] = json!(name);
+            Ok(next)
+        }
+        // State cannot be taken back. Every client takes an empty pack for none.
+        PackChange::Delete => {
+            ensure!(
+                is_pack(current),
+                diddy_i18n::t!("The pack no longer exists.")
+            );
+            Ok(json!({}))
+        }
         PackChange::Add {
             shortcode, usage, ..
         } => {
             ensure!(
-                current["pack"].is_object() || current["images"].is_object(),
+                is_pack(current),
                 diddy_i18n::t!("The pack no longer exists.")
             );
             let (uri, info) = upload.context(diddy_i18n::t!("The upload failed."))?;
@@ -240,7 +268,7 @@ impl Core {
                 } => {
                     let before = fetch_pack(&room, &key).await?;
                     ensure!(
-                        before["pack"].is_object() || before["images"].is_object(),
+                        is_pack(&before),
                         diddy_i18n::t!("The pack no longer exists.")
                     );
                     ensure!(
@@ -360,6 +388,40 @@ mod tests {
             ["Animals", "Zoo"]
         );
         assert!(changed_pack(&contents["Zoo"], "Zoo", &PackChange::Create, None).is_err());
+    }
+
+    #[test]
+    fn a_new_name_keeps_the_rest_of_the_pack() {
+        let rename = |pack: &Value, name: &str| {
+            changed_pack(pack, "cats", &PackChange::Rename(name.into()), None)
+        };
+        let start = json!({
+            "pack": {"display_name": "Cats", "attribution": "me"},
+            "images": {"cat": {"url": "mxc://s/c"}},
+        });
+        let mut renamed = rename(&start, " Big cats ").unwrap();
+        assert_eq!(pack_name("cats", &renamed, "Room"), "Big cats");
+        renamed["pack"]["display_name"] = json!("Cats");
+        assert_eq!(renamed, start);
+        // A pack that has only its images so far.
+        let bare = json!({"images": {}});
+        let renamed = rename(&bare, "Birds").unwrap();
+        assert_eq!(pack_name("cats", &renamed, "Room"), "Birds");
+        for name in ["", "  ", "two\nlines", &"x".repeat(256)] {
+            assert!(rename(&start, name).is_err(), "{name:?}");
+        }
+        assert!(rename(&json!({}), "Birds").is_err());
+    }
+
+    #[test]
+    fn a_deleted_pack_is_gone_and_its_name_is_free_again() {
+        let start = json!({"pack": {"display_name": "Cats"}, "images": {}});
+        let change = |pack: &Value, change| changed_pack(pack, "Cats", &change, None);
+        let deleted = change(&start, PackChange::Delete).unwrap();
+        let contents = Contents::from([("Cats".to_owned(), deleted.clone())]);
+        assert!(editable_packs(&contents, "Room").is_empty());
+        assert!(change(&deleted, PackChange::Delete).is_err());
+        assert_eq!(change(&deleted, PackChange::Create).unwrap(), start);
     }
 
     #[test]

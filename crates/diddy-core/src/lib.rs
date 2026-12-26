@@ -82,6 +82,7 @@ pub mod private_file;
 pub mod profile;
 pub mod profile_decor;
 pub mod profile_layout;
+pub mod profile_lock;
 mod quotes;
 pub mod retention;
 pub mod room_access;
@@ -173,8 +174,8 @@ pub use media_message::{
 };
 pub use member_moderation::{MemberModeration, MemberNotice, MemberStanding, PowerChange};
 pub use membership::{
-    CreatedRoom, InviteKind, InviteSummary, LeaveWarning, LeftRoomSummary, MemberRole, MemberSort,
-    MemberSummary, Membership, NewRoom, RoomMembers, alias_local_part,
+    AskFirst, CreatedRoom, InviteKind, InviteSummary, LeaveWarning, LeftRoomSummary, MemberRole,
+    MemberSort, MemberSummary, Membership, NewRoom, RoomMembers, alias_local_part,
 };
 pub use message_actions::{
     MessageRelations, ReactionGroup, ReplyPreview, ReplyState, RoomPermissions, ThreadReply,
@@ -230,7 +231,7 @@ pub use service::{
 };
 pub use service::{DeviceAccountAction, device_account_url};
 pub use space_access::{AllowedMembers, JoinRuleSupport};
-pub use space_hierarchy::{SpaceChild, SpaceChildren};
+pub use space_hierarchy::{ChildEntry, SpaceChild, SpaceChildren};
 pub use space_join::{JoinAll, JoinOutcome};
 pub use stickers::{StickerInfo, StickerPack, StickerRef};
 pub use threads::{
@@ -270,4 +271,5 @@ pub fn device_display_name() -> &'static str {
 
 #[cfg(target_family = "wasm")]
 pub mod browser_storage;
+pub mod chosen_files;
 mod tasks;
