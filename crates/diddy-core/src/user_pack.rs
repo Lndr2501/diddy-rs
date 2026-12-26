@@ -211,6 +211,16 @@ impl Core {
         })
     }
 
+    /// Uploads the picture at `path` to be the icon of a role; answers its
+    /// address.
+    pub fn upload_role_icon(&self, path: std::path::PathBuf) -> CoreFuture<String> {
+        let core = self.clone();
+        self.run(async move {
+            let client = core.client().await?;
+            Ok(upload_image(&client, path).await?.0)
+        })
+    }
+
     /// Adds the picture at `path` to the user's own emoji pack (#80).
     pub fn add_user_pack_image(
         &self,
