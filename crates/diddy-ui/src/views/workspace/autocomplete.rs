@@ -10,6 +10,7 @@ use super::{Workspace, custom_emoji};
 use crate::components::{Avatar, h_flex, kbd, motion, v_flex};
 use crate::emoji;
 use crate::membership_model::searched_id;
+use crate::name_search::folded_word;
 use crate::theme::{ActiveTheme as _, font_size, fs, radius};
 
 /// Most entries shown; the list scrolls inside.
@@ -186,7 +187,7 @@ pub(super) struct Menu {
 }
 
 /// Prefix matches first, then other matches, in the original order within each.
-/// `query` is lowercase already: it is the same for every haystack.
+/// `query` is [`folded_word`] already: it is the same for every haystack.
 fn rank(haystacks: &[&str], query: &str) -> Option<u8> {
     // Every string starts with the empty query, so a bare trigger can stop
     // as soon as the menu is full.
@@ -195,7 +196,7 @@ fn rank(haystacks: &[&str], query: &str) -> Option<u8> {
     }
     let mut substring = None;
     for text in haystacks {
-        let text = text.to_lowercase();
+        let text = folded_word(text);
         if text.starts_with(query) {
             return Some(0);
         }
@@ -333,7 +334,7 @@ impl Workspace {
                         },
                     ));
                 }
-                let typed = query.text.to_lowercase();
+                let typed = folded_word(&query.text);
                 let matches = members
                     .iter()
                     .filter(|member| member.membership == diddy_core::Membership::Joined)
@@ -364,7 +365,7 @@ impl Workspace {
                 }
             }
             Trigger::Room => {
-                let typed = query.text.to_lowercase();
+                let typed = folded_word(&query.text);
                 let matches = state
                     .rooms
                     .iter()
@@ -423,7 +424,7 @@ impl Workspace {
                 return self.bot_candidates(query, cx);
             }
             Trigger::Command => {
-                let typed = query.text.to_lowercase();
+                let typed = folded_word(&query.text);
                 for command in &COMMANDS {
                     let Some(rank) = rank(&[command.name], &typed) else {
                         continue;
@@ -840,6 +841,8 @@ mod tests {
         // A name behind another display name counts like the display name.
         let id = searched_id("@alice:x", "al");
         assert_eq!(rank(&["Wonderland", id], "al"), Some(0));
+        // A query has no spaces, a name may.
+        assert_eq!(rank(&["José María"], &folded_word("JoseM")), Some(0));
     }
 
     #[test]
