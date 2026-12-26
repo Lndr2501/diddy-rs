@@ -620,6 +620,12 @@ impl AppState {
             .map(BackgroundSession::unread)
     }
 
+    /// What is unread in all accounts in the background together, for the badge
+    /// on the user's own picture.
+    pub fn other_accounts_unread(&self) -> Unread {
+        self.background.iter().map(BackgroundSession::unread).sum()
+    }
+
     /// Pushes the settings the cores enforce to every account's core; only
     /// the one on screen checks for updates.
     pub(crate) fn apply_settings_to_cores(&self, settings: &diddy_core::settings::Settings) {

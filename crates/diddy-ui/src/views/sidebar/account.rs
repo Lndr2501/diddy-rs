@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::Sidebar;
+use super::space_rail::picture_badge;
 use crate::avatar_motion_model::AvatarPlace;
 use crate::components::{
     self, Account, Avatar, StatusMenu, StatusMenuEvent, Tooltip, focus, h_flex, icon, v_flex,
@@ -190,13 +191,16 @@ impl Sidebar {
         let own = &state.own_presence;
         let name = own_display_name(state, &user_id);
         let status = components::panel_status(own.presence, own.status_message.as_deref());
+        let panel = theme.sidebar.blend(theme.foreground.opacity(PANEL_FILL));
         let avatar = Avatar::new(name.clone())
             .seed(user_id)
             .place(AvatarPlace::Account)
             .image(state.own_avatar_url.clone())
             .size(px(34.))
             .presence(own.presence)
-            .presence_ring(theme.sidebar.blend(theme.foreground.opacity(PANEL_FILL)));
+            .presence_ring(panel);
+        // The rooms of the other accounts are nowhere else on screen.
+        let badge = picture_badge(state.other_accounts_unread(), panel, theme);
         let hover = theme.list_hover;
         let button = h_flex()
             .id("own-status")
@@ -215,7 +219,9 @@ impl Sidebar {
                 this.over_menu_button = *hovered;
             }))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_status_menu(window, cx)))
-            .child(avatar)
+            .child(div().relative().flex_none().child(avatar).children(
+                badge.map(|badge| div().absolute().top(px(-6.)).right(px(-8.)).child(badge)),
+            ))
             .child(
                 v_flex()
                     .min_w_0()

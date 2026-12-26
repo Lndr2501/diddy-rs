@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::Action as _;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, Pixels,
-    Point, SharedString, StyleRefinement, Window, canvas, div, point, px,
+    AnyElement, Bounds, ClickEvent, Context, ElementId, Entity, FontWeight, Hsla, MouseButton,
+    Pixels, Point, SharedString, StyleRefinement, Window, canvas, div, point, px,
 };
 
 use super::Sidebar;
@@ -446,9 +446,18 @@ fn rail_tile_frame(
 /// The badge of a rail tile that sums rooms, if any of them is unread: set
 /// apart from the picture under it by a ring in the window's colour.
 pub(super) fn rail_badge(unread: rail::Unread, theme: &Theme) -> Option<AnyElement> {
+    picture_badge(unread, theme.window_bg, theme)
+}
+
+/// The same for a picture that lies on `surface`.
+pub(super) fn picture_badge(
+    unread: rail::Unread,
+    surface: Hsla,
+    theme: &Theme,
+) -> Option<AnyElement> {
     (!unread.is_empty()).then(|| {
-        let count = rail::badge_label(unread.notifications.max(unread.highlights));
-        components::ringed_badge(count.into(), unread.highlights > 0, theme.window_bg, theme)
+        let count = rail::badge_label(unread.count());
+        components::ringed_badge(count.into(), unread.highlights > 0, surface, theme)
             .into_any_element()
     })
 }

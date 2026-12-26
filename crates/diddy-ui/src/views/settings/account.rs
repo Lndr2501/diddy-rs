@@ -671,6 +671,8 @@ impl SettingsView {
         let accounts = self.account.accounts.clone().unwrap_or_default();
         let rows = accounts.into_iter().map(|account| {
             let title = account_title(&account).to_owned();
+            // Only accounts in the background have one.
+            let unread = (state.account_unread(&account.id)).map_or(0, |unread| unread.count());
             let picture = Avatar::new(title.clone())
                 .seed(if account.current {
                     own.0.clone()
@@ -685,7 +687,8 @@ impl SettingsView {
                 title.clone(),
             )
             .picture(picture, 38.)
-            .detail(Some(detail.unwrap_or(account.name).into()));
+            .detail(Some(detail.unwrap_or(account.name).into()))
+            .badge(unread as usize);
             if account.current {
                 return cell.end(End::Check(true));
             }

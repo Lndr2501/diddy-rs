@@ -78,6 +78,8 @@ pub struct Cell {
     sign: Option<(Icon, u32)>,
     /// A picture before the title and how wide it is.
     picture: Option<(AnyElement, f32)>,
+    /// How much waits behind it, in the accent colour.
+    badge: usize,
     end: End,
     /// All of the row instead of a title and what belongs to it.
     content: Option<AnyElement>,
@@ -94,6 +96,7 @@ impl Cell {
             value: None,
             sign: None,
             picture: None,
+            badge: 0,
             end: End::default(),
             content: None,
             press: None,
@@ -132,6 +135,12 @@ impl Cell {
 
     pub fn picture(mut self, picture: impl IntoElement, width: f32) -> Self {
         self.picture = Some((picture.into_any_element(), width));
+        self
+    }
+
+    /// Nothing is drawn for 0.
+    pub fn badge(mut self, count: usize) -> Self {
+        self.badge = count;
         self
     }
 
@@ -260,6 +269,12 @@ impl Cell {
                     ),
             )
             .children(value)
+            .children((self.badge > 0).then(|| {
+                let around = theme.cell.unwrap_or(theme.card);
+                div()
+                    .flex_none()
+                    .child(crate::views::phone::count_badge(self.badge, around, theme))
+            }))
             .children(end.map(|end| div().flex_none().child(end)))
             .into_any_element()
     }
