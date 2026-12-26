@@ -406,7 +406,7 @@ impl ThreadPanel {
 
     /// The files of the replies shown, for the viewers.
     pub fn viewer_entries(&self) -> Vec<super::image_viewer::ViewerEntry> {
-        super::image_viewer::viewer_entries(&self.items, &self.filter)
+        super::image_viewer::viewer_entries(&self.items, &self.filter, self.permissions())
     }
 
     pub fn root_event_id(&self) -> &str {
@@ -425,9 +425,18 @@ impl ThreadPanel {
         }
     }
 
-    /// Whether swiping `event` answers it: as its menu offers, where the room lets one write.
+    /// What the room accepts from us. One that was replaced has no composer to
+    /// answer in, whatever its power levels say.
+    fn permissions(&self) -> RoomPermissions {
+        RoomPermissions {
+            can_send_message: self.permissions.can_send_message && !self.read_only,
+            ..self.permissions
+        }
+    }
+
+    /// Whether swiping `event` answers it, as its menu offers.
     fn can_swipe(&self, event: &EventItem) -> bool {
-        !self.read_only && Available::for_event(event, self.permissions, true).reply
+        Available::for_event(event, self.permissions(), true).reply
     }
 
     pub fn set_permissions(&mut self, permissions: RoomPermissions, cx: &mut Context<Self>) {
@@ -1089,7 +1098,7 @@ impl ThreadPanel {
                 .into_any_element();
         }
 
-        let available = Available::for_event(&event, self.permissions, true);
+        let available = Available::for_event(&event, self.permissions(), true);
         let handler = self.action_handler(event.clone(), cx);
         // A phone has the menu of a long press for it.
         let shows_bar = available.any() && theme.cell.is_none() && self.shows_bar(ix, &event);
@@ -1123,7 +1132,7 @@ impl ThreadPanel {
                     id: ElementId::named_usize("thread-poll", ix),
                     poll,
                     me: crate::state::AppState::global(cx).read(cx).own_user_id(),
-                    can_vote: available.react,
+                    can_vote: available.vote,
                     failed: event
                         .event_id
                         .as_ref()
@@ -1419,7 +1428,7 @@ impl Render for ThreadPanel {
         });
 
         let menu = self.menu.clone().map(|(position, event)| {
-            let mut available = Available::for_event(&event, self.permissions, true);
+            let mut available = Available::for_event(&event, self.permissions(), true);
             available.selection = self.menu_selection.is_some();
             available.source = crate::settings::get(cx).developer_tools;
             crate::saved_store::fill_in(
