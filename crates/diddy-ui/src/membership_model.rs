@@ -9,6 +9,7 @@ use diddy_core::{
     MemberSort, MemberSummary, Membership, PowerTag, Presence, RoomMembers, UserPresence,
 };
 
+use crate::name_search::folded;
 use crate::presence_watch::tells;
 use crate::state::Page;
 
@@ -125,7 +126,7 @@ impl MemberSearchIndex {
         Self {
             keys: members
                 .iter()
-                .map(|member| (member.name().to_lowercase(), member.user_id.to_lowercase()))
+                .map(|member| (folded(member.name()), folded(&member.user_id)))
                 .collect(),
         }
     }
@@ -173,7 +174,7 @@ pub fn member_rows_indexed(
     query: &MemberQuery,
     standing: impl Fn(&str) -> Standing,
 ) -> MemberList {
-    let needle = query.search.trim().to_lowercase();
+    let needle = folded(query.search.trim());
     let mut shown = Vec::new();
     for (ix, member) in members.iter().enumerate() {
         if member.membership != query.filter {
@@ -185,8 +186,8 @@ pub fn member_rows_indexed(
                     name.contains(&needle) || searched_id(user_id, &needle).contains(&needle)
                 }
                 None => {
-                    member.name().to_lowercase().contains(&needle)
-                        || searched_id(&member.user_id.to_lowercase(), &needle).contains(&needle)
+                    folded(member.name()).contains(&needle)
+                        || searched_id(&folded(&member.user_id), &needle).contains(&needle)
                 }
             };
             if !matched {
@@ -556,7 +557,7 @@ mod tests {
     fn date_sort_still_searches_names_and_ids() {
         let mut members = members();
         members[0].display_name = Some("Änne".into());
-        for search in ["ÄNN", "@ZOE"] {
+        for search in ["ÄNNE", "anne", "@ZOE"] {
             let query = MemberQuery {
                 sort: MemberSort::Newest,
                 ..query(search)
