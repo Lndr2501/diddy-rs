@@ -8,8 +8,8 @@ use web_time::Instant;
 
 use diddy_core::retention::now_ms;
 use diddy_core::{
-    Core, CoreEvent, EventContent, EventItem, ItemKind, Outgoing, RoomPermissions, RoomSenders,
-    SendState, SyncState, TimelineFilter, TimelineItem, TimelineUpdate,
+    Core, CoreEvent, EventContent, EventItem, ItemKind, RoomPermissions, RoomSenders, SendState,
+    SyncState, TimelineFilter, TimelineItem, TimelineUpdate,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -33,6 +33,7 @@ use super::thread_list::{PANEL_WIDTH, drawer_header};
 use super::timeline::reveal::{reveal_row, shows_end};
 use super::timeline::{self, sender};
 use super::trust_mark;
+use super::workspace::autocomplete::{Completes, Completion, outgoing, writes_a_message};
 use crate::components::bounce::bounce;
 use crate::components::focus;
 use crate::components::{Avatar, IconButton, InputEvent, Spinner, TextInput, h_flex, icon, v_flex};
@@ -95,9 +96,13 @@ pub struct ThreadPanel {
     composer: Entity<TextInput>,
     /// Whether the composer writes a message, a reply or an edit.
     writing: ThreadComposer,
-    /// The custom emoji picked for new messages. They are kept while the panel
-    /// is open: only the text says whether one is sent.
-    custom_emoji: Vec<diddy_core::Mention>,
+    /// The people, rooms and custom emoji picked for new messages. They are kept
+    /// while the panel is open: only the text says whether one is sent.
+    mentions: Vec<diddy_core::Mention>,
+    /// The `@`, `#`, `:` and `/` menu above the composer.
+    completion: Completion,
+    /// The text and the cursor the menu and the pills are for.
+    seen_composer: (u64, usize),
     /// Why the last edit failed, above the composer until the next send.
     error: Option<SharedString>,
     permissions: RoomPermissions,
@@ -145,6 +150,49 @@ impl Drop for ThreadPanel {
     }
 }
 
+impl Completes for ThreadPanel {
+    fn completion(&self) -> &Completion {
+        &self.completion
+    }
+
+    fn completion_mut(&mut self) -> &mut Completion {
+        &mut self.completion
+    }
+
+    fn composer(&self) -> &Entity<TextInput> {
+        &self.composer
+    }
+
+    fn room(&self, _: &App) -> Option<String> {
+        Some(self.room_id.clone())
+    }
+
+    fn mentions(&self) -> &[diddy_core::Mention] {
+        if self.writing.is_editing() {
+            self.writing.edit_mentions()
+        } else {
+            &self.mentions
+        }
+    }
+
+    fn mentions_mut(&mut self) -> &mut Vec<diddy_core::Mention> {
+        if self.writing.is_editing() {
+            self.writing.edit_mentions_mut()
+        } else {
+            &mut self.mentions
+        }
+    }
+
+    fn edits(&self) -> bool {
+        self.writing.is_editing()
+    }
+
+    // Those that act on the room are for its own composer.
+    fn runs_command(&self, name: &str) -> bool {
+        writes_a_message(name)
+    }
+}
+
 impl ThreadPanel {
     /// Whether the panel is the card's right edge, so its header rounds the
     /// card's top right corner. Set by the workspace on each render. A change
@@ -177,6 +225,9 @@ impl ThreadPanel {
                     this.apply_update(update, cx);
                     this.mark_read(window.is_window_active(), cx);
                 }
+                // The server's answer about packs comes after the `:` menu has
+                // those that were known.
+                CoreEvent::StickerPacksChanged => this.reload_custom_emoji(window, cx),
                 CoreEvent::RoomSenders { room_id, senders } if *room_id == this.room_id => {
                     this.senders = senders.clone();
                     cx.notify();
@@ -225,20 +276,51 @@ impl ThreadPanel {
                     shift: false,
                     secondary,
                 } => {
-                    if crate::settings::get(cx).enter_sends(*secondary) {
+                    if this.accept_autocomplete(window, cx) {
+                    } else if crate::settings::get(cx).enter_sends(*secondary) {
                         this.submit(window, cx)
                     } else {
                         this.composer
                             .update(cx, |input, cx| input.insert("\n", window, cx));
                     }
                 }
+                // With nothing to complete, Tab goes on to the buttons.
+                InputEvent::PressTab => {
+                    if !this.accept_autocomplete(window, cx) {
+                        window.focus_next(cx);
+                    }
+                }
+                InputEvent::PressDown => this.move_autocomplete(1, cx),
+                InputEvent::PressUp if this.completion.menu.is_some() => {
+                    this.move_autocomplete(-1, cx)
+                }
                 InputEvent::PressUp => this.edit_last(window, cx),
+                InputEvent::PressEscape if this.completion.menu.is_some() => {
+                    this.close_autocomplete(cx)
+                }
                 InputEvent::PressEscape => this.cancel_mode(window, cx),
-                // The send button follows what is typed.
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    this.update_autocomplete(window, cx);
+                    // The send button follows what is typed.
+                    cx.notify();
+                }
                 _ => {}
             },
         )
+        .detach();
+        cx.observe_in(&composer, window, |this, composer, window, cx| {
+            let input = composer.read(cx);
+            let seen = (input.content_version(), input.cursor());
+            // A blinking cursor also notifies.
+            let before = std::mem::replace(&mut this.seen_composer, seen);
+            if before == seen {
+                return;
+            }
+            this.follow_cursor(window, cx);
+            if before.0 != seen.0 {
+                this.sync_pills(cx);
+            }
+        })
         .detach();
         focus::offer(&composer.focus_handle(cx), window, cx);
 
@@ -271,7 +353,9 @@ impl ThreadPanel {
             last_read_event: None,
             composer,
             writing: ThreadComposer::default(),
-            custom_emoji: Vec::new(),
+            mentions: Vec::new(),
+            completion: Completion::default(),
+            seen_composer: Default::default(),
             error: None,
             permissions,
             senders: RoomSenders::default(),
@@ -646,25 +730,20 @@ impl ThreadPanel {
             return;
         };
         let markdown = crate::settings::get(cx).markdown_formatting;
-        let mentions = self.writing.edit_mentions().to_vec();
+        let mentions = self.mentions().to_vec();
         let body = emoji::replace_shortcodes(&text, &mentions);
-        let message = Outgoing {
-            body: body.clone(),
-            mentions: self.custom_emoji.clone(),
-            plain: !markdown,
-            ..Outgoing::default()
-        };
         let (room, root) = (self.room_id.clone(), self.root_event_id.clone());
         self.error = None;
         match self.writing.mode().clone() {
             ComposerMode::Send => {
+                let message = outgoing(body, mentions, markdown);
                 Self::detach(cx, self.core.send_in_thread(room, root, message), "sending");
             }
-            ComposerMode::Reply { event_id, .. } => Self::detach(
-                cx,
-                self.core.send_reply(room, Some(root), event_id, message),
-                "sending the reply",
-            ),
+            ComposerMode::Reply { event_id, .. } => {
+                let message = outgoing(body, mentions, markdown);
+                let request = self.core.send_reply(room, Some(root), event_id, message);
+                Self::detach(cx, request, "sending the reply");
+            }
             ComposerMode::Edit { event_id, original } => {
                 let message = edit_outgoing(body, mentions.clone(), markdown);
                 let request = self
@@ -702,11 +781,7 @@ impl ThreadPanel {
             cx,
             |this: &mut Self, _, picked, window, cx| {
                 if let Some(emoji) = picked {
-                    let text = emoji.write(if this.writing.is_editing() {
-                        this.writing.edit_mentions_mut()
-                    } else {
-                        &mut this.custom_emoji
-                    });
+                    let text = emoji.write(this.mentions_mut());
                     this.composer
                         .update(cx, |input, cx| input.insert(&text, window, cx));
                     this.composer.focus_handle(cx).focus(window, cx);
@@ -1568,6 +1643,7 @@ impl Render for ThreadPanel {
 
         let composer = self.render_composer(mode_bar, window, cx);
         let phone = crate::state::on_phone(cx);
+        let completion = self.render_autocomplete(px(if phone { 10. } else { 12. }), cx);
         let view = cx.weak_entity();
         v_flex()
             .id("thread-panel")
@@ -1631,6 +1707,7 @@ impl Render for ThreadPanel {
             }))
             .child(
                 div()
+                    .relative()
                     .map(|el| {
                         if phone {
                             let below = px(8.) + crate::views::phone::insets().bottom;
@@ -1639,6 +1716,7 @@ impl Render for ThreadPanel {
                             el.p_3()
                         }
                     })
+                    .children(completion)
                     .child(composer),
             )
             .children(menu)

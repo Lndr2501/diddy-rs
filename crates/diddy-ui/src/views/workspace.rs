@@ -39,7 +39,7 @@ use crate::theme::{ActiveTheme as _, font_size, fs, radius};
 use crate::timeline_model::{TYPING_IDLE, TypingNotifier};
 
 mod actions;
-mod autocomplete;
+pub(super) mod autocomplete;
 mod commands;
 mod composer;
 mod custom_emoji;
@@ -52,6 +52,7 @@ mod pages;
 mod phone;
 mod pin_menu;
 mod seen_by;
+use autocomplete::{Completes, Completion};
 use seen_by::ReadersDialog;
 pub(crate) use seen_by::{Readers, event_readers, latest_readers};
 mod profiles;
@@ -139,16 +140,7 @@ pub struct Workspace {
     /// The pages shown in place of the room.
     pages: pages::Pages,
     /// The `@`, `#`, `:` and `/` menu above the composer.
-    autocomplete: Option<autocomplete::Menu>,
-    /// Members of the room, for `@`, once loaded.
-    members: Option<(String, Vec<diddy_core::MemberSummary>)>,
-    members_room: Option<String>,
-    /// Custom emoji of the room's packs, for `:`.
-    custom_emoji: Vec<custom_emoji::CustomEmoji>,
-    /// The room they were read for and when.
-    custom_emoji_read: Option<(String, Instant)>,
-    /// What the user may do in the room, for `@room`.
-    room_permissions: Option<(String, diddy_core::RoomPermissions)>,
+    completion: Completion,
     /// People and rooms inserted from the menu into the text being written.
     mentions: Vec<diddy_core::Mention>,
     /// The profile card of the user whose name was clicked.
@@ -186,6 +178,40 @@ pub struct Workspace {
     nav_depth: usize,
     /// The lists of a phone are drawn, as nothing hides them.
     lists_shown: bool,
+}
+
+impl Completes for Workspace {
+    fn completion(&self) -> &Completion {
+        &self.completion
+    }
+
+    fn completion_mut(&mut self) -> &mut Completion {
+        &mut self.completion
+    }
+
+    fn composer(&self) -> &Entity<TextInput> {
+        &self.composer
+    }
+
+    fn room(&self, cx: &gpui::App) -> Option<String> {
+        self.state.read(cx).selected_room.clone()
+    }
+
+    fn mentions(&self) -> &[diddy_core::Mention] {
+        &self.mentions
+    }
+
+    fn mentions_mut(&mut self) -> &mut Vec<diddy_core::Mention> {
+        &mut self.mentions
+    }
+
+    fn edits(&self) -> bool {
+        self.is_editing()
+    }
+
+    fn runs_command(&self, _: &str) -> bool {
+        true
+    }
 }
 
 impl Workspace {
@@ -336,14 +362,14 @@ impl Workspace {
                     }
                 }
                 InputEvent::PressDown => this.move_autocomplete(1, cx),
-                InputEvent::PressUp if this.autocomplete.is_some() => {
+                InputEvent::PressUp if this.completion.menu.is_some() => {
                     this.move_autocomplete(-1, cx)
                 }
                 // Escape discards a voice message being recorded.
                 InputEvent::PressEscape if this.voice.read(cx).is_recording() => {
                     this.voice.update(cx, |voice, cx| voice.cancel(cx))
                 }
-                InputEvent::PressEscape if this.autocomplete.is_some() => {
+                InputEvent::PressEscape if this.completion.menu.is_some() => {
                     this.close_autocomplete(cx)
                 }
                 InputEvent::PressEscape if this.board.is_some() => {
@@ -515,12 +541,7 @@ impl Workspace {
             voice,
             voice_failure: None,
             pages: Default::default(),
-            autocomplete: None,
-            members: None,
-            members_room: None,
-            custom_emoji: Vec::new(),
-            custom_emoji_read: None,
-            room_permissions: None,
+            completion: Default::default(),
             mentions: Vec::new(),
             profile_card: None,
             drafts,
